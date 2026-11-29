@@ -136,7 +136,7 @@ works too). Options in `config.txt`: `run_in_background`, `global_hotkey`, `tray
 | Alt+R | **folder sizes**: calculates every folder in the list (or the selected ones); all their subfolders end up calculated too, and they are remembered between sessions (`%LOCALAPPDATA%\Jolt\sizes.bin`). Sorting by size takes them into account |
 | F2 | rename (the name without the extension is selected); **Tab / Shift+Tab** saves and moves to the next / previous one |
 | F2 with several selected, Ctrl+F2 | **rename several at once**: a new name as a pattern (`{name}` `{name:lower}` `{NAME}` `{Name}` `{ext}`, a counter `{n}` `{n:3}` `{n:3:10:5}` with padding, start and step, dates `{date}` `{date:YYYYMMDD_hhmm}` `{time}` `{created}`, `{parent}`, and random text `{random}` `{random:12:letters}` `{random:6:digits}` `{uuid}`), find and replace (plain, or `/regex/` with `$1`), and a preview of every result with conflicts marked. Enter renames, Ctrl+Z takes it all back; the last pattern comes back next time |
-| Ctrl+N / Ctrl+Shift+N | new file / new folder, ready to rename |
+| Ctrl+N / Ctrl+Shift+N | new file / new folder, ready to rename. Right click → **New** does the same with anything Windows offers there (folder, text document, shortcut...), on the background and **on a file or folder too**, so it works when the list leaves no free space; Ctrl+Z removes it |
 | New → template | **templates**: every file or folder in `%APPDATA%\Jolt\Templates` is an entry at the top of the right-click "New" submenu, and in Ctrl+K as "New: name" (the `new_from_template` command lists just them). A copy lands in the folder, named like the template, ready to rename. "Templates folder…" at the end of the submenu (and Settings → More) opens it |
 | Ctrl+Shift+D | duplicate ("name - Copy.ext") |
 | Updates | **off by default**: Jolt doesn't touch the network by itself. Turned on (`check_updates = yes`, Settings, or the offer the installed copy makes once in the status bar), it asks GitHub once a day for the latest release and says so in the status bar. A click downloads that release's `jolt.exe`, checks its size, SHA-256 and version, puts it in place of the running one and offers to restart (the tabs come back). Ctrl+K → "check for updates" asks right away, whatever the setting. Nothing is installed without a click, and never an older version |
@@ -194,7 +194,7 @@ works too). Options in `config.txt`: `run_in_background`, `global_hotkey`, `tray
 | right click on the column titles | which columns show |
 | drag the left edge of a column | change its width (double click: fit the content). Saved in `config.txt` |
 | Ctrl + / Ctrl - / Ctrl+0 | enlarge, shrink or return the whole interface to normal size (saved as `scale`) |
-| right click / Shift+F10 / Menu key | Windows context menu (file, folder or background); with Shift, the extended one |
+| right click / Shift+F10 / Menu key | Windows context menu (file, folder or background); with Shift, the extended one. The thin strip left of the rows is always background, even when the rows fill the list |
 | ☰ (top left) | app menu: settings, context menu editor, configuration folder, quit |
 | Ctrl+H | show / hide hidden files (saved in `config.txt`) |
 | Ctrl+K → "toggle…" | show or hide folders, files or extensions (no default shortcut: assign one with a click in the palette) |
