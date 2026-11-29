@@ -615,6 +615,8 @@ std::vector<MenuItem> ArchiveMenuItems(UINT firstId);  // archive.inl
 void ArchiveMenuPick(UINT what);                       // archive.inl
 void ArcItemMenu(POINT screenPt, int row);             // archive.inl: inside an archive
 constexpr UINT kCmdTagNew = 0x7FFF, kCmdTag = 0x8000;                                   // kCmdTag + index into AllTags()
+// "New" on a file or folder: the folder background's menu, asked for when that submenu opens, with ids of its own
+constexpr UINT kCmdNewFirst = 0xA000, kCmdNewLast = 0xBFFF, kCmdNewFolder = 0x7600;  // kCmdNewFolder: when Windows offers none
 void TagPaletteOpen();  // palette.inl
 void RunCustomCommand(int i);  // ops.inl
 
@@ -643,6 +645,7 @@ struct ShellMenu {
     ComPtr<IContextMenu3> cm3;
     HMENU hmenu = nullptr;
     std::wstring folder;  // what the chosen command starts in
+    UINT first = kCmdFirst, last = kCmdLast;  // the ids its items take
     std::vector<PIDLIST_RELATIVE> pidls;
     std::vector<HBITMAP> ownBitmaps;  // rows drawn by extensions (owner-draw)
     ~ShellMenu() {
@@ -658,6 +661,8 @@ struct ShellMenu {
     }
 };
 std::unique_ptr<ShellMenu> g_shellMenu;
+std::unique_ptr<ShellMenu> g_newMenu;  // the background menu behind "New" on a file or folder
+std::unordered_set<UINT> g_newIds;     // items of a "New" submenu: what they create is renamed right away
 
 std::vector<MenuItem> ReadMenu(ShellMenu& m, HMENU h);
 std::vector<MenuItem> ApplyMenuCfg(const std::wstring& ctx, std::vector<MenuItem> raw, bool includeHidden, std::vector<bool>* visibleOut);
@@ -686,7 +691,10 @@ std::vector<MenuItem> NewSubmenuItems(ShellMenu& m, HMENU sub, bool includeHidde
         s.key = L"---";
         items.push_back(s);
     }
-    for (MenuItem& it : ReadMenu(m, sub)) items.push_back(std::move(it));
+    for (MenuItem& it : ReadMenu(m, sub)) {
+        if (it.id >= m.first && it.id <= m.last) g_newIds.insert(it.id);
+        items.push_back(std::move(it));
+    }
     MenuItem s, f;
     s.sep = true;
     s.key = L"---";
@@ -714,10 +722,12 @@ std::unique_ptr<ShellMenu> FinishShellMenu(std::unique_ptr<ShellMenu> m, bool ex
 
 // empty names = the folder background menu.
 std::unique_ptr<ShellMenu> CreateShellMenu(const std::wstring& folder, const std::vector<std::wstring>& names,
-                                           bool extended) {
+                                           bool extended, UINT first = kCmdFirst, UINT last = kCmdLast) {
     auto m = std::make_unique<ShellMenu>();
     if (!BindFolder(folder, m->psf)) return nullptr;
     m->folder = folder;
+    m->first = first;
+    m->last = last;
     if (names.empty()) {
         m->psf->CreateViewObject(g_hwnd, IID_PPV_ARGS(&m->cm));
     } else {
@@ -763,7 +773,7 @@ std::unique_ptr<ShellMenu> FinishShellMenu(std::unique_ptr<ShellMenu> m, bool ex
     m->cm.As(&m->cm3);
     m->hmenu = CreatePopupMenu();
     UINT flags = CMF_NORMAL | CMF_EXPLORE | (extended ? CMF_EXTENDEDVERBS : 0);
-    if (FAILED(m->cm->QueryContextMenu(m->hmenu, 0, kCmdFirst, kCmdLast, flags))) return nullptr;
+    if (FAILED(m->cm->QueryContextMenu(m->hmenu, 0, m->first, m->last, flags))) return nullptr;
     return m;
 }
 
@@ -806,20 +816,79 @@ void ShellMenuWarmUp() {
     CoUninitialize();
 }
 
-void ShellInvoke(ShellMenu& m, UINT id, POINT pt) {
+// wait: the command is done when this returns (it can't go on in another thread).
+void ShellInvoke(ShellMenu& m, UINT id, POINT pt, bool wait = false) {
     if (TestRefuses(m.folder)) return;  // Windows' own commands can change anything
     CMINVOKECOMMANDINFOEX ici{};
     ici.cbSize = sizeof(ici);
-    ici.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE | CMIC_MASK_ASYNCOK;
+    ici.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE | (wait ? 0 : CMIC_MASK_ASYNCOK);
     if (KeyDown(VK_SHIFT)) ici.fMask |= CMIC_MASK_SHIFT_DOWN;
     if (KeyDown(VK_CONTROL)) ici.fMask |= CMIC_MASK_CONTROL_DOWN;
     ici.hwnd = g_hwnd;
-    ici.lpVerb = MAKEINTRESOURCEA(id - kCmdFirst);
-    ici.lpVerbW = MAKEINTRESOURCEW(id - kCmdFirst);
+    ici.lpVerb = MAKEINTRESOURCEA(id - m.first);
+    ici.lpVerbW = MAKEINTRESOURCEW(id - m.first);
     ici.lpDirectoryW = m.folder.c_str();
     ici.nShow = SW_SHOWNORMAL;
     ici.ptInvoke = pt;
     m.cm->InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO*>(&ici));
+}
+
+// The names in a folder.
+std::unordered_set<std::wstring> NamesIn(const std::wstring& dir) {
+    std::unordered_set<std::wstring> out;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileExW(ToExtendedPath(Join(dir, L"*")).c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
+                                FIND_FIRST_EX_LARGE_FETCH);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    do out.insert(fd.cFileName);
+    while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return out;
+}
+
+// An item of Windows' "New" submenu: what it creates is selected and its name is edited, as with Ctrl+Shift+N, and
+// Ctrl+Z removes it. Windows tells only File Explorer's own view, so the folder is compared before and after.
+void NewViaShell(ShellMenu& m, UINT id, POINT pt) {
+    const std::wstring dir = m.folder;
+    const std::unordered_set<std::wstring> before = NamesIn(dir);
+    ShellInvoke(m, id, pt, true);
+    std::wstring made;
+    for (const std::wstring& n : NamesIn(dir))
+        if (!before.count(n)) {
+            if (!made.empty()) return;  // more than one: none of them is the one to name
+            made = n;
+        }
+    Tab& t = T();
+    if (made.empty() || Key(t.path) != Key(dir)) return;  // e.g. "Shortcut" asks first, in a window of its own
+    UndoRecordCreate(Join(dir, made.c_str()));
+    if (!t.filter.empty()) {
+        t.filter.clear();
+        BuildRows(t);
+    }
+    t.pendingSelect = made;
+    g_renameAfterSelect = made;
+    Enqueue(t.path, JobKind::Revalidate);
+}
+
+// The empty submenu "New" shows on a file or folder until it opens.
+HMENU NewStub() {
+    static HMENU h = CreatePopupMenu();
+    return h;
+}
+
+// "New" on a file or folder: the folder's own "New" submenu, read from its background menu.
+std::vector<MenuItem> NewForItems() {
+    const Tab& t = T();
+    g_newMenu = CreateShellMenu(t.path, {}, false, kCmdNewFirst, kCmdNewLast);
+    if (g_newMenu)
+        for (const MenuItem& it : ReadMenu(*g_newMenu, g_newMenu->hmenu))
+            if (it.key == L"new" && it.hsub) return NewSubmenuItems(*g_newMenu, it.hsub, false);
+    MenuItem f;  // Windows offers none here: Jolt's own folder
+    f.text = L"Folder";
+    f.id = kCmdNewFolder;
+    f.icon = g_iconFolder;
+    f.shortcut = ShortcutFor(Cmd::NewFolder);
+    return {f};
 }
 
 std::wstring StripAmp(const std::wstring& s) {
@@ -914,9 +983,9 @@ std::vector<MenuItem> ReadMenu(ShellMenu& m, HMENU h) {
             it.hbm = RenderOwnerDrawn(m, h, mii.wID, mii.dwItemData);
             if (!it.hbm) it.text = L"(unnamed item)";
         }
-        if (!it.sep && !it.hsub && mii.wID >= kCmdFirst && mii.wID <= kCmdLast) {
+        if (!it.sep && !it.hsub && mii.wID >= m.first && mii.wID <= m.last) {
             wchar_t verb[128] = {};
-            if (m.cm->GetCommandString(mii.wID - kCmdFirst, GCS_VERBW, nullptr, reinterpret_cast<LPSTR>(verb), 128) ==
+            if (m.cm->GetCommandString(mii.wID - m.first, GCS_VERBW, nullptr, reinterpret_cast<LPSTR>(verb), 128) ==
                     S_OK &&
                 verb[0])
                 it.key = Lower(verb);
@@ -1282,6 +1351,8 @@ void OpenShellMenu(POINT screenPt, int row) {
         ArcItemMenu(screenPt, row);
         return;
     }
+    g_newIds.clear();  // the ids of the last menu's "New"
+    g_newMenu.reset();
     std::vector<std::wstring> names;
     std::wstring ctx = L"background", folder = t.path;
     if (row >= 0 && row < Count()) {
@@ -1340,6 +1411,13 @@ void OpenShellMenu(POINT screenPt, int row) {
             m.shortcut = ShortcutFor(cmd);
             more.push_back(std::move(m));
         };
+        if (!t.path.empty()) {  // created in the folder shown, as from its background
+            MenuItem newItem;
+            newItem.text = L"New";
+            newItem.key = L"jolt:new";
+            newItem.hsub = NewStub();
+            more.push_back(std::move(newItem));
+        }
         if (CompareFits(t)) add(L"Compare", 0, L"jolt:compare", Cmd::Compare);
         if (ctx == L"file") add(L"Checksums", 1, L"jolt:checksums", Cmd::Checksums);
         const auto sep2 = std::find_if(items.begin(), items.end(), [](const MenuItem& m) { return m.sep; });
@@ -1364,6 +1442,14 @@ void OpenShellMenu(POINT screenPt, int row) {
             }
             if (id == kCmdTagNew) {
                 TagPaletteOpen();
+                return;
+            }
+            if (id >= kCmdNewFirst && id <= kCmdNewLast) {
+                if (g_newMenu) NewViaShell(*g_newMenu, id, screenPt);
+                return;
+            }
+            if (id == kCmdNewFolder) {
+                NewItem(true);
                 return;
             }
             if (id >= kCmdTag) {
@@ -1398,6 +1484,10 @@ void OpenShellMenu(POINT screenPt, int row) {
                 return;
             }
             if (!g_shellMenu) return;
+            if (g_newIds.count(id)) {
+                NewViaShell(*g_shellMenu, id, screenPt);
+                return;
+            }
             // Delete goes through Jolt so it stays in the Ctrl+Z history; Properties too when the items are in
             // several folders, since that verb can't open them together
             char verb[32] = "";
@@ -1416,6 +1506,10 @@ void OpenShellMenu(POINT screenPt, int row) {
             if (T().recursive) RecCheckSoon();  // it may have changed what the results show
         },
         [](HMENU h, int pos, const std::wstring& key, std::vector<MenuItem>& out) {
+            if (key == L"jolt:new") {
+                out = NewForItems();
+                return;
+            }
             if (!g_shellMenu) return;
             if (key == L"new") {  // Jolt's templates go in, and the user's order and hiding apply
                 out = NewSubmenuItems(*g_shellMenu, h, false);

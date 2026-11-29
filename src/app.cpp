@@ -4773,7 +4773,10 @@ int RawRowIn(int pane, float x, float y) {
     PaneX g = PaneGeo(pane);
     if (x < g.L || x >= g.R || y < ListTop() || y >= ListBottom()) return -1;
     Tab& t = PT(pane);
-    return RowAtContent(t, x, y - ListTop() + t.scroll);
+    const int r = RowAtContent(t, x, y - ListTop() + t.scroll);
+    // in the list, the strip left of the rows is always free: a click there is on the folder (its menu, box select),
+    // even when the rows fill the whole height
+    return t.cells.empty() && x < g.L + kPad ? -1 : r;
 }
 int HitRowIn(int pane, float x, float y) {
     int r = RawRowIn(pane, x, y);
