@@ -115,7 +115,7 @@ works too). Options in `config.txt`: `run_in_background`, `global_hotkey`, `tray
 | Enter / double click | open |
 | → / ← | enter the highlighted folder / go up one level (in the tree, ← collapses and returns to the folder above) |
 | Shift+arrows / Shift+click | select a range |
-| Ctrl+click / Ctrl+Space | add to or remove from the selection |
+| Ctrl+click / Ctrl+Space | add to or remove from the selection. **Ctrl+arrows** move only the cursor and keep the selection, so Ctrl+Space can pick rows that are not next to each other |
 | drag from empty space or the free part of a row | **box select**. Shift adds, Ctrl toggles, Esc cancels; near the edge the list scrolls. On the icon, the name or a multiple selection, dragging still moves files |
 | Ctrl+A / Esc | select all / keep only the cursor |
 | Ctrl+Alt+A | **select by pattern**: type the same terms as the filter (`*.png`, `report*`, `>10mb`, `ext:pdf,jpg`, `type:folder`, `newer:7d`, `!tmp`, `tag:done`; plain words are names that contain them). The list shows what it takes while you type; Enter selects it, the other rows add it to the selection or take it out, and Esc leaves the selection as it was |
