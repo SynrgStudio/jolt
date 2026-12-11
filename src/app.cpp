@@ -1906,14 +1906,17 @@ void OpenSelected(bool inNewTab) {
     }).detach();
 }
 
-// Moves the cursor. extend = Shift (range from the anchor); toggle = Ctrl (toggles that item).
-void MoveCursor(int i, bool extend = false, bool toggle = false) {
+// Moves the cursor. extend = Shift (range from the anchor); toggle = Ctrl (toggles that item);
+// keep = Ctrl+arrows (only the cursor moves, the selection stays, so Ctrl+Space can add rows apart).
+void MoveCursor(int i, bool extend = false, bool toggle = false, bool keep = false) {
     Tab& t = T();
     int n = Count();
     if (n == 0) return;
     i = SkipHeader(t, i, i >= t.sel ? 1 : -1);
     t.implicitSel = false;
-    if (extend)
+    if (keep && !extend) {
+        if (i >= 0 && i < n) t.sel = t.anchor = i;
+    } else if (extend)
         SelectRange(t, i);
     else if (toggle)
         SelectToggle(t, i);
@@ -3407,7 +3410,7 @@ void DrawList(int pane, float H) {
         DrawFilterHint(t, mL, mR, listTop + 58);
     } else if (t.list) {
         const bool focused = (g_test ? g_testActive && !g_renaming && !g_editing : GetFocus() == g_hwnd) && pane == g_act;
-        const bool multi = SelCount(t) > 1;
+        const bool multi = SelCount(t) > 1 || !IsSel(t, t.sel);  // also a cursor moved off the selection (Ctrl+arrows)
         const bool flat = FlatView(t);
         const int hoverHeader = g_hoverHeader;
         const std::wstring filterPat = ParseFilter(t.filter).fuzzy;  // only the words light up in the names
@@ -5787,12 +5790,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             // fixed keys: cursor and selection
             const int page = RowsPerPage(T()), line = RowsPerLine(T());
             switch (wp) {
-                case VK_UP: MoveCursor(T().sel - line, shift); break;
-                case VK_DOWN: MoveCursor(T().sel + line, shift); break;
-                case VK_PRIOR: MoveCursor(T().sel - page, shift); break;
-                case VK_NEXT: MoveCursor(T().sel + page, shift); break;
-                case VK_HOME: MoveCursor(0, shift); break;
-                case VK_END: MoveCursor(Count() - 1, shift); break;
+                case VK_UP: MoveCursor(T().sel - line, shift, false, ctrl); break;
+                case VK_DOWN: MoveCursor(T().sel + line, shift, false, ctrl); break;
+                case VK_PRIOR: MoveCursor(T().sel - page, shift, false, ctrl); break;
+                case VK_NEXT: MoveCursor(T().sel + page, shift, false, ctrl); break;
+                case VK_HOME: MoveCursor(0, shift, false, ctrl); break;
+                case VK_END: MoveCursor(Count() - 1, shift, false, ctrl); break;
                 case VK_SPACE: if (ctrl) MoveCursor(T().sel, false, true); break;
                 case VK_ESCAPE:
                     // (no typing buffer)
