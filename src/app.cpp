@@ -3384,6 +3384,66 @@ void DrawRowCheck(const std::wstring& key, const D2D1_RECT_F& r, bool on, bool b
 
 void DrawFilterHint(const Tab& t, float L, float R, float y);  // search.inl: where else there is something
 
+// ---- the list's scrollbar: thin until the mouse comes near, then wide enough to grab and drag
+constexpr float kSbHot = 14.f;  // how near the list's right edge the bar wakes up
+struct SbGeo {
+    bool on = false;
+    float r = 0, top = 0, h = 0, thumbY = 0, thumbH = 0, range = 0;
+};
+SbGeo ScrollbarOf(int pane) {
+    SbGeo s;
+    if (pane < 0 || pane >= PaneCount()) return s;
+    Tab& t = PT(pane);
+    const float contentH = ContentHeight(t);
+    s.top = ListTop();
+    s.h = ListHeight();
+    if (s.h <= 0 || contentH <= s.h) return s;
+    const Geo g = GeoFor(t);
+    s.r = g.miller ? g.x0 + g.cellW : Cols(pane).R;  // in the Miller columns, the tab's own
+    s.thumbH = std::max(24.f, s.h * s.h / contentH);
+    s.range = contentH - s.h;
+    s.thumbY = s.top + (s.h - s.thumbH) * (t.scroll / s.range);
+    s.on = true;
+    return s;
+}
+int g_sbHover = -1;  // the pane whose bar the mouse is near
+struct {
+    int pane = -1;
+    float grab = 0;  // where on the thumb it was taken
+} g_sbDrag;
+int ScrollbarAt(float x, float y) {
+    const int p = PaneAt(x, y);
+    const SbGeo s = ScrollbarOf(p);
+    return s.on && y >= s.top && y < s.top + s.h && x >= s.r - kSbHot && x < s.r ? p : -1;
+}
+void LayoutRename();
+void ScrollbarDragTo(float y) {
+    const SbGeo s = ScrollbarOf(g_sbDrag.pane);
+    if (!s.on) return;
+    Tab& t = PT(g_sbDrag.pane);
+    t.scroll = (y - g_sbDrag.grab - s.top) / std::max(1.f, s.h - s.thumbH) * s.range;
+    ClampScroll(t);
+    LayoutRename();
+    Invalidate();
+}
+bool ScrollbarPress(float x, float y) {
+    const int p = ScrollbarAt(x, y);
+    if (p < 0) return false;
+    const SbGeo s = ScrollbarOf(p);
+    g_sbDrag.pane = p;
+    // on the thumb it keeps where it was taken; on the track the thumb's middle jumps there
+    g_sbDrag.grab = y >= s.thumbY && y < s.thumbY + s.thumbH ? y - s.thumbY : s.thumbH / 2;
+    SetCapture(g_hwnd);
+    ScrollbarDragTo(y);
+    return true;
+}
+void ScrollbarRelease() {
+    if (g_sbDrag.pane < 0) return;
+    g_sbDrag.pane = -1;
+    if (GetCapture() == g_hwnd) ReleaseCapture();
+    Invalidate();
+}
+
 void DrawList(int pane, float H) {
     const float listTop = ListTop(), listBot = H - kStatus;
     Tab& t = PT(pane);
@@ -3596,13 +3656,13 @@ void DrawList(int pane, float H) {
                 Text(s, g_fmtRight.Get(), c.l[j] + c.dx[j], y, c.r[j] + c.dx[j], y + kRow);
             }
         }
-        // thin scrollbar, only when needed
-        const float contentH = ContentHeight(t), viewH = listBot - listTop;
-        if (contentH > viewH) {
-            const float thumbH = std::max(24.f, viewH * viewH / contentH);
-            const float thumbY = listTop + (viewH - thumbH) * (t.scroll / (contentH - viewH));
-            const float sbR = geo.miller ? geo.x0 + geo.cellW : R;  // in the columns, the tab's own
-            Round(D2D1::RectF(sbR - 5, thumbY, sbR - 2, thumbY + thumbH), 1.5f, 0xFFFFFF, 0.14f);
+        // the scrollbar, only when needed: thin, and wide with a track when the mouse is near or drags it
+        const SbGeo sb = ScrollbarOf(pane);
+        if (sb.on) {
+            const bool drag = g_sbDrag.pane == pane, hot = drag || g_sbHover == pane;
+            if (hot) Round(D2D1::RectF(sb.r - 11, sb.top + 2, sb.r - 2, sb.top + sb.h - 2), 4.5f, 0xFFFFFF, 0.05f);
+            Round(D2D1::RectF(sb.r - (hot ? 11.f : 6.f), sb.thumbY, sb.r - 2, sb.thumbY + sb.thumbH), hot ? 4.5f : 1.5f, 0xFFFFFF,
+                  drag ? 0.40f : hot ? 0.27f : 0.2f);
         }
     }
     DrawBox(pane, listTop, listBot);
@@ -5872,6 +5932,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (HitAt(x, y).kind != HitKind::Divider) ActivatePane(PaneAt(x, y));
+            if (HitAt(x, y).kind != HitKind::Divider && ScrollbarPress(x, y)) return 0;
             if (SideDragStart(HitAt(x, y), x, y)) return 0;
             if (ColMoveStart(HitAt(x, y), x)) return 0;
             if (HitAt(x, y).kind == HitKind::Miller) {  // another Miller column: the tab goes there
@@ -5912,6 +5973,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_LBUTTONUP:
+            if (g_sbDrag.pane >= 0) {
+                ScrollbarRelease();
+                return 0;
+            }
             if (g_sideDrag.press) {
                 SideDragMove(DipX(lp), DipY(lp));
                 SideDragEnd();
@@ -5958,6 +6023,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_CAPTURECHANGED:
             g_press = {};
+            g_sbDrag.pane = -1;
             g_sideDrag = {};
             ColMoveEnd(false);
             BoxEnd();
@@ -6146,6 +6212,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 PreviewPanMove(x, y);
                 return 0;
             }
+            if (g_sbDrag.pane >= 0) {
+                if (wp & MK_LBUTTON) ScrollbarDragTo(y);
+                else ScrollbarRelease();
+                return 0;
+            }
             if (g_divDrag) {
                 const float side = SideW(), right = ClientDip().width - PreviewW();
                 g_splitRatio = std::clamp((x - side) / std::max(1.f, right - side), 0.15f, 0.85f);
@@ -6175,6 +6246,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             int hp = std::max(0, PaneAt(x, y));
             int r = HitRowIn(hp, x, y);
+            const int sbh = g_box.active || g_press.active ? -1 : ScrollbarAt(x, y);
+            if (sbh >= 0) r = -1;  // near the bar, the row under it isn't the target
+            if (sbh != g_sbHover) {
+                g_sbHover = sbh;
+                Invalidate();
+            }
             int hh = HeaderRowIn(hp, x, y);
             if (hh != g_hoverHeader) {
                 g_hoverHeader = hh;
@@ -6197,6 +6274,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_MOUSELEAVE:
+            if (g_sbHover >= 0) {
+                g_sbHover = -1;
+                Invalidate();
+            }
             if (g_hoverRow != -1 || g_hover.kind != HitKind::None) {
                 g_hoverRow = -1;
                 g_hover = {{}, HitKind::None, -1};

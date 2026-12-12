@@ -111,7 +111,7 @@ works too). Options in `config.txt`: `run_in_background`, `global_hotkey`, `tray
 
 | Key / mouse | Action |
 |---|---|
-| ↑ ↓ PageUp PageDown Home End | move around |
+| ↑ ↓ PageUp PageDown Home End | move around. The **scrollbar** widens when the mouse comes near: drag it, or click its track to jump there |
 | Enter / double click | open |
 | → / ← | enter the highlighted folder / go up one level (in the tree, ← collapses and returns to the folder above) |
 | Shift+arrows / Shift+click | select a range |
